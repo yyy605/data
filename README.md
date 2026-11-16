@@ -23,6 +23,7 @@ generator/   # 日报生成：formatter.py / template.py
 notifier/    # 推送通知：email.py / lark_bot.py
 shared/      # 配置、日志、异常、SQLite 存储
 tests/       # 单元测试 + 端到端集成测试
+scripts/     # Windows 计划任务的注册与运行脚本
 main.py      # 编排入口
 docker/      # 容器入口脚本（cron 调度）
 ```
@@ -134,7 +135,7 @@ docker compose logs -f
 
 容器内由 cron 按 `CRON_SCHEDULE`（默认 `0 18 * * 1-5`）与 `CRON_TZ`（默认 `Asia/Shanghai`）触发，日志输出到 Docker 标准输出，并配置了每小时一次的健康检查（等价于 `main.py --check`）。
 
-> **注意：`config.yaml` 中的 `schedule.hour` / `schedule.minute` 目前不会被任何代码读取**，修改它们不会改变执行时间。真正生效的只有容器环境变量 `CRON_SCHEDULE`（容器部署）或宿主机 crontab（非容器部署）。这两个键仅为后续"由配置生成调度表达式"预留，保留原样即可。
+> **注意：`config.yaml` 中的 `schedule.hour` / `schedule.minute` 目前不会被任何代码读取**，修改它们不会改变执行时间。真正生效的只有容器环境变量 `CRON_SCHEDULE`（容器部署）或宿主机 crontab / Windows 计划任务（非容器部署）。这两个键仅为后续"由配置生成调度表达式"预留，保留原样即可。
 
 容器默认使用 `DOCKER_DNS`（缺省 `223.5.5.5`）解析域名。原因是 WSL 通过 Windows DNS 代理会继承 Windows 的 hosts 覆盖，若本机装了 hosts 型代理（如 Watt Toolkit 把 `api.github.com` 指向 `127.0.0.1`），容器内该地址指向容器自身，采集会直接 `Connection refused`。指定外部解析器可绕开这一层；需要走企业内网 DNS 时用 `DOCKER_DNS=<你的 DNS>` 覆盖。
 
@@ -144,11 +145,76 @@ docker compose logs -f
 docker compose run --rm daily-report .venv/bin/python main.py --dry-run
 ```
 
-### 非容器部署（宿主机 cron）
+## 定时调度
+
+日报必须由外部触发器驱动——程序本身是"跑一次就退出"的批处理，不会常驻。三种方式任选其一。
+
+### 方式一：Windows 计划任务（Windows 主机推荐）
+
+WSL 虚拟机空闲会被 Windows 回收，回收后容器随之停止；Windows 重启后也没有任何东西会自动启动 WSL。因此在这类机器上，让计划任务直接跑原生 Python 更可靠：
+
+```powershell
+# 注册（只需一次，18:00 可改）
+powershell -ExecutionPolicy Bypass -File .\scripts\register-scheduled-task.ps1
+
+# 查看状态与下次运行时间
+Get-ScheduledTask -TaskName SmartDailyReport | Select-Object TaskName, State
+Get-ScheduledTaskInfo -TaskName SmartDailyReport
+
+# 立即手动触发一次任务（等价于到点）
+Start-ScheduledTask -TaskName SmartDailyReport
+
+# 移除
+Unregister-ScheduledTask -TaskName SmartDailyReport -Confirm:$false
+```
+
+注册后的行为：
+
+| 设置 | 值 | 意义 |
+| --- | --- | --- |
+| 触发 | 每天 18:00 | 是否真正生成由 `main.py` 判断（周末/节假日跳过），节假日逻辑只有一处 |
+| `StartWhenAvailable` | 开启 | 关机或休眠错过时间后，开机即补跑一次 |
+| 电池策略 | 允许启动、不因切换电池而停止 | 笔记本默认策略会拒绝在电池供电时启动，必须放宽 |
+| `WakeToRun` | 关闭 | 不唤醒休眠中的电脑，只在电脑醒着时发 |
+| 运行身份 | 当前用户、仅在登录时 | 无需保存密码；锁屏仍可运行 |
+
+输出全部写入 `logs/scheduled-run.log`（超过 5MB 自动轮转为 `.1`），因为计划任务会丢弃 stdout。排查"为什么没发"时先看这个文件末尾的 `exit=`。
+
+### 方式二：Docker 容器（需保证 WSL/Docker 常驻）
+
+```bash
+docker compose up -d
+```
+
+容器内由 `docker/entrypoint.sh` 写一条 crontab，按 `CRON_SCHEDULE`（默认 `0 18 * * 1-5`）与 `CRON_TZ`（默认 `Asia/Shanghai`）触发。注意这条路径依赖 WSL 与 `dockerd` 持续运行；若机器会重启，需要另外安排开机拉起 WSL 的动作。
+
+### 方式三：宿主 cron（Linux 服务器）
 
 ```cron
 0 18 * * 1-5 cd /opt/smart-daily-report && .venv/bin/python main.py >> logs/daily-report.log 2>&1
 ```
+
+### 验证调度是否真的在工作
+
+```powershell
+# 上次运行结果：0 为成功
+Get-ScheduledTaskInfo -TaskName SmartDailyReport | Select-Object LastRunTime, LastTaskResult, NextRunTime
+# 本次运行的完整输出
+Get-Content logs\scheduled-run.log -Tail 20
+```
+
+### 推送失败排查
+
+日志里 `push_email` / `push_lark_bot` 的布尔值直接说明各通道成败。常见的飞书失败：
+
+| 日志中的错误 | 原因 | 处理 |
+| --- | --- | --- |
+| `19024 Key Words Not Found` | 机器人开了「自定义关键词」，消息正文不含该词 | 把该词填进 `lark.bot_keyword`，或把机器人关键词改成「日报」（标题正文天然包含） |
+| `19021 sign match fail` | 机器人启用了签名校验 | 关闭签名校验，或按其规则实现签名 |
+| `230002 Bot/User can NOT be out of the chat` | 机器人不在群里 | 把应用添加为群机器人 |
+| `Connection refused` | 本机 hosts 被代理改写 | 见上文 `network.ca_bundle` 与 `DOCKER_DNS` |
+
+退出码 `1` 表示至少一个通道失败——即使另一个成功。这是刻意的：推送失败不应被当成成功。
 
 ### Windows + WSL2 部署
 

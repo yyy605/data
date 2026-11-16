@@ -89,3 +89,43 @@ def test_send_returns_false_on_http_error_status():
     ])
 
     assert send(make_report(), base_target(client)) is False
+
+
+def test_keyword_is_appended_when_configured():
+    client = FakeWebhookClient([ok_response()])
+    target = base_target(client)
+    target["bot_keyword"] = "周报"
+
+    assert send(make_report(), target) is True
+
+    content = client.requests[0][1]["card"]["elements"][0]["text"]["content"]
+    assert "关键词：周报" in content
+
+
+def test_keyword_is_not_duplicated_when_already_present():
+    client = FakeWebhookClient([ok_response()])
+    target = base_target(client)
+    target["bot_keyword"] = "日报"
+
+    assert send(make_report(), target) is True
+
+    content = client.requests[0][1]["card"]["elements"][0]["text"]["content"]
+    assert content.count("日报") == 1
+
+
+def test_keyword_hint_is_reported_in_the_error():
+    from notifier.lark_bot import _raise_for_api_error
+
+    response = httpx.Response(
+        200,
+        json={"code": 19024, "msg": "Key Words Not Found"},
+        request=httpx.Request("POST", "https://open.feishu.cn/webhook"),
+    )
+
+    try:
+        _raise_for_api_error(response)
+    except ValueError as exc:
+        assert "19024" in str(exc)
+        assert "lark.bot_keyword" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")

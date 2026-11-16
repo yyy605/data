@@ -844,6 +844,102 @@ GitHub 只在提交邮箱已绑定到账号时才返回 `author.login`，否则�
 
 ---
 
+## ADR-027 定时调度改用 Windows 计划任务，而不是容器内 cron
+
+- **状态**：已采纳
+- **日期**：2026-11-16
+- **代码位置**：`scripts/register-scheduled-task.ps1`、`scripts/run-scheduled.ps1`
+
+**当时的问题**
+用户报告「到了下午规定时间不自动发送日报」。排查发现**从来没有任何触发器**：
+
+```
+docker ps -a                        → 空（容器从未创建过）
+crontab -l (lenovo / root)          → no crontab
+Windows 计划任务（report|daily）    → 只有 NVIDIA/OneDrive 等系统任务
+```
+
+历年日报（11-12、11-13、11-16）全部是手动执行的。也就是说功能可用，但调度这一环从未落地。
+
+**为什么不能只把容器 up 起来**
+`docker/entrypoint.sh` 里的 cron 依赖容器持续运行，而这台机器上：
+
+```
+wsl -d Ubuntu-24.04 -- uptime -p    → up 0 minutes   ← 探测命令才把它拉起来
+```
+
+WSL 虚拟机空闲会被 Windows 回收，回收后容器停止，`restart: unless-stopped` 也失效（Docker 进程本身没了）；Windows 重启后没有任何东西会自动启动 WSL；`docker` 又不在 Windows PATH 里，Windows 侧脚本无法直接操作容器。
+
+**考虑过的方案**
+
+| 方案 | 优点 | 为什么没选 |
+| --- | --- | --- |
+| 容器 `restart: unless-stopped` | 零改动 | WSL 被回收后容器消失，`restart` 策略无从生效 |
+| WSL crontab | 靠近 Linux 习惯 | WSL 不常驻，重启后无触发器 |
+| 计划任务开机拉起 WSL + compose | 保留容器部署 | 链路变成 计划任务 → WSL → dockerd → container → cron，任一环断即不发；开机还要等 Docker 就绪 |
+| **计划任务直接跑原生 Python** ✅ | 失败点最少；支持错过补跑；无需保存密码 | — |
+
+**决定**
+`scripts/run-scheduled.ps1` 作为计划任务的执行体：切到项目根目录、调用 `.venv\Scripts\python.exe main.py`、把全部输出追加到 `logs/scheduled-run.log`（超 5MB 轮转），透传额外参数以便用 `--dry-run` 自测。`scripts/register-scheduled-task.ps1` 负责注册，关键设置为：每天 18:00、`StartWhenAvailable`（错过补跑）、`AllowStartIfOnBatteries` 且 `DontStopIfGoingOnBatteries`（笔记本默认策略会在电池供电时拒绝启动）、`WakeToRun` 关闭（用户明确不唤醒）、`LogonType Interactive`（不保存密码）。
+
+触发设为**每天**而非「周一至周五」：真正该不该发由 `main.py` 的 `chinesecalendar` 判断，节假日逻辑只保留一处。
+
+**代价 / 已知不足**
+- 依赖用户处于登录状态（锁屏可以，注销后不行）
+- 电脑在 18:00 处于关机状态时，报告会推迟到下次开机才生成，此时采集窗口是「开机时刻往前 24 小时」，与 18:00 窗口不完全一致
+- Windows 专属；Linux 服务器仍走宿主 cron，Docker 路线保留给需要容器化的场景
+- 调度时间与 `config.yaml` 的 `schedule.hour` 无关（该字段仍不被读取），改时间要重新注册任务或直接改触发器
+
+**什么情况下应该重新评估**
+若部署到常驻 Linux 服务器，应回到容器内 cron（`CRON_SCHEDULE`）或宿主 cron；若机器允许配置为无人登录也运行，可把 `LogonType` 改为 `Password`/`S4U` 并保存凭据。
+
+---
+
+## ADR-028 把机器人关键词做成配置项，并翻译 19024
+
+- **状态**：已采纳
+- **日期**：2026-11-16
+- **代码位置**：`notifier/lark_bot.py:build_payload` / `_ERROR_HINTS`、`main.py:_lark_bot_target`
+
+**当时的问题**
+注册计划任务后做真实触发验证，暴露了一个与调度无关的真实缺陷：
+
+```
+push_email    : true
+push_lark_bot : false
+error: Lark webhook error 19024: Key Words Not Found   （重试 3 次全失败）
+```
+
+飞书群机器人开启了「自定义关键词」安全设置，消息正文必须包含该词。今天的日报全是「今日无记录」，不含任何关键词，于是被拒。
+
+**为什么 11-13 能成功、11-16 失败**
+对比两天报告，结构完全相同（都含「日报」「研发团队」「代码提交」「任务进展」「协作沟通」），差异只在数据量（2494 字 vs 257 字）。也就是说**关键词是 11-13 之后才加上的**，而此前没人发现——因为每次都是手动跑，没人留意 `push_lark_bot` 的值。
+
+**考虑过的方案**
+
+| 方案 | 优点 | 为什么没选 |
+| --- | --- | --- |
+| 只在文档里提醒 | 零改动 | 关键词设置是外部状态，随时可能被改，运行时依然会静默失败 |
+| 让用户改机器人关键词为「日报」 | 一劳永逸 | 依赖外部操作，且换群/换机器人后又要重做 |
+| 空日报不推送 | 避免噪音 | 与"日报必须每天送达"的目标冲突 |
+| **配置项 `lark.bot_keyword` 自动补词** ✅ | 关键词由配置掌握；数据为空也能通过校验 | — |
+
+**决定**
+`build_payload(report, title, keyword="")` 在正文末尾追加 `关键词：<词>`（已包含则不重复）；`_lark_bot_target` 从 `lark.bot_keyword` 取值。同时把 `19024`、`19021` 翻译成带操作指引的错误信息，避免下次又从错误码开始猜。
+
+**代价 / 已知不足**
+- 关键词仍需人工填一次；填错等于没修
+- 卡片末尾会多一行「关键词：xxx」，视觉上不是纯报告
+- 未实现签名（`19021`）的自动处理，只给了提示
+- 推送失败仍返回退出码 `1`，计划任务因此显示"失败"——这是刻意的，避免把推送失败当成功
+
+**什么情况下应该重新评估**
+若飞书支持在卡片中声明"校验用文本"而不显示，可去掉这行可见文字；若团队统一关闭关键词校验，该配置项应删除而不是留空。
+
+
+
+---
+
 ## 附：被否决方案速查
 
 | 方案 | 否决原因 | 相关 ADR |
@@ -860,6 +956,8 @@ GitHub 只在提交邮箱已绑定到账号时才返回 `author.login`，否则�
 | 依赖 `python-dotenv` | 一个 20 行解析器不值得加依赖 | ADR-024 |
 | 关闭 TLS 校验以穿过代理 | 等于放弃中间人防护 | ADR-025 |
 | 只靠单个身份字段归属 | git 用户名一变就断链 | ADR-026 |
+| 仅靠容器内 cron 定时 | WSL 被回收后容器消失，无触发器 | ADR-027 |
+| 让空日报静默不发 | 与"每天必须送达"冲突 | ADR-028 |
 
 ---
 

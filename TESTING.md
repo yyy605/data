@@ -6,7 +6,7 @@
 | 测试文件 | 10 个（`tests/`） |
 | 测试函数 | 71 个 |
 | 实际用例 | **74 个**（3 个参数化） |
-| 最近执行结果 | **89 passed** |
+| 最近执行结果 | **92 passed** |
 | 执行耗时 | 约 0.4s（全部使用 Mock，不访问网络） |
 
 配套文档：[ACCEPTANCE.md](./ACCEPTANCE.md)（验收结果报告）、[task.md](./task.md)（任务清单）。
@@ -24,7 +24,7 @@
         │ test_lark_msg.py     (10)   │  ┘
         │ test_generator.py     (9)   │  生成层
         │ test_email.py         (6)   │  ┐ 推送层
-        │ test_lark_bot.py      (5)   │  ┘
+        │ test_lark_bot.py      (8)   │  ┘
         │ test_shared.py       (14)   │  基础层
         │ test_schedule.py     (10)   │  调度规则
         └─────────────────────────────┘
@@ -147,7 +147,7 @@ uv run pytest -v
 | `test_send_returns_false_when_recipients_missing` | 缺收件人时返回 `False` 并记录错误 |
 | `test_send_returns_false_when_required_setting_missing` | 参数化 `host` / `from_address` 缺失，均返回 `False` |
 
-### 3.7 飞书机器人 — `tests/test_lark_bot.py`（5）
+### 3.7 飞书机器人 — `tests/test_lark_bot.py`（8）
 
 | 用例 | 验证内容 |
 | --- | --- |
@@ -156,6 +156,9 @@ uv run pytest -v
 | `test_send_returns_false_after_three_failures` | 连续 3 次失败返回 `False` |
 | `test_send_returns_false_when_webhook_url_missing` | 缺 webhook 地址时返回 `False` |
 | `test_send_returns_false_on_http_error_status` | HTTP 4xx 视为失败并重试，最终返回 `False` |
+| `test_keyword_is_appended_when_configured` | 配置 `lark.bot_keyword` 后，卡片正文末尾自动补「关键词：<词>」，满足机器人关键词校验 |
+| `test_keyword_is_not_duplicated_when_already_present` | 正文已包含该词时不再追加，避免重复 |
+| `test_keyword_hint_is_reported_in_the_error` | `19024 Key Words Not Found` 的错误信息附带可操作提示（指明 `lark.bot_keyword`） |
 
 ### 3.8 调度规则 — `tests/test_schedule.py`（9 个函数 + 1 参数化 = 10）
 
@@ -315,7 +318,7 @@ docker compose run --rm daily-report python main.py --check
 
 | 指标 | 基线 |
 | --- | --- |
-| 用例总数 | 89 |
+| 用例总数 | 92 |
 | 必须通过率 | 100% |
 | 执行时间上限 | < 5s（当前 0.5s） |
 | 网络依赖 | 0（全部 Mock） |

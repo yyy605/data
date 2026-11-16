@@ -7,7 +7,7 @@
 | 被验收的代码提交 | `28bd845`（验收基线，本报告单独提交） |
 | 验收日期 | 2026-11-13 |
 | 代码规模 | 源码 16 文件 2591 行；测试 11 文件 1613 行 |
-| 自动化测试 | **89 个用例，全部通过** |
+| 自动化测试 | **92 个用例，全部通过** |
 
 本报告只记录**实测结果**。无法在当前环境验证的项目均明确标注为「待验证」，不做推测性结论。
 
@@ -78,7 +78,7 @@
 | --- | --- |
 | Python 3.11+ | ✅ `requires-python = ">=3.11"` |
 | Docker 容器化部署 | ✅ 镜像 288.7 MB（275 MiB）构建成功，容器内 `--check`、`--dry-run` 与 cron 调度均验证通过 |
-| Cron 定时、无常驻服务 | ✅ 容器内 `/etc/cron.d/daily-report`，`0 18 * * 1-5`，`CRON_TZ=Asia/Shanghai` |
+| Cron 定时、无常驻服务 | ✅ 无常驻服务：`main.py` 跑一次即退出。定时由 Windows 计划任务 `SmartDailyReport` 承担（每天 18:00，`StartWhenAvailable` 补跑），实测 `LastTaskResult=0`、日志写入 `logs/scheduled-run.log`；容器内 cron（`0 18 * * 1-5`）作为 Linux 部署时的备选 |
 | 本地 SQLite 存储 | ✅ `data/reports.db`，写入/查询/覆盖更新均有单测；另导出 `reports/<日期>.md` 与 `.html` 副本 |
 | 外部依赖 | ✅ GitHub API、飞书开放平台、SMTP 均实测可达 |
 | TLS 信任可配置 | ✅ `network.ca_bundle` 支持自定义 PEM 合并包，四个 httpx 客户端与 `--check` 共用同一份；`--check` 输出 `ca_bundle` 项 |
@@ -154,7 +154,7 @@ uv run python main.py --dry-run      # 采集+生成，不推送
 uv run python main.py                # 完整流程
 uv run python main.py --force        # 非工作日也执行（手动立即推送）
 uv run python main.py --date 2026-11-12 --force   # 指定日期补发
-uv run pytest -q                     # 运行测试（89 项）
+uv run pytest -q                     # 运行测试（92 项）
 ```
 
 退出码：`0` 成功（含跳过非工作日、dry-run）；`1` 配置错误、全部数据源失败或推送失败。
@@ -193,9 +193,10 @@ uv run pytest -q                     # 运行测试（89 项）
 2. **飞书任务无服务端时间过滤**：Task v2 列表接口不支持按更新时间筛选，需拉全量后本地裁剪。任务总量过万时建议改用 `tasks/search`。
 3. **飞书卡片体积上限**：约 30KB。15 人团队约 14.5KB（安全），50 人约 47KB（超限），超限需分片或改推送摘要。
 4. **只能单向推送，无法从飞书反向触发**：项目内无任何入站 HTTP 代码（无 WebSocket/事件订阅回调），飞书自定义机器人 webhook 本身只能发不能收。要在飞书里"要求它生成日报"，需新增入站通道（事件订阅需公网 HTTPS 地址且回调须 3 秒内响应，与当前"无常驻服务"约束冲突；轮询群消息指令则不需要新权限）。
-5. **`schedule.hour` / `schedule.minute` 不生效**：这两个键无任何生产代码读取（已全文检索确认），真正控制执行时间的是容器环境变量 `CRON_SCHEDULE` 或宿主机 crontab。保留原样，仅作后续"由配置生成调度表达式"的预留。
+5. **`schedule.hour` / `schedule.minute` 不生效**：这两个键无任何生产代码读取（已全文检索确认）。真正控制执行时间的是 Windows 计划任务的触发器（本机）、容器环境变量 `CRON_SCHEDULE` 或宿主机 crontab。保留原样，仅作后续"由配置生成调度表达式"的预留。
 6. **`data/` `reports/` 内文件在容器部署下属主为 root**：容器以 root 运行并挂载这两个目录，宿主机用户删除其中文件需 `sudo`。
 7. **本机 TLS 中间人代理会拦截采集**：Watt Toolkit（Steam++）等工具把 `github.com` / `api.github.com` 等 35 个域名写入 hosts 指向 `127.0.0.1`。实测本机报 `SSL: CERTIFICATE_VERIFY_FAILED`（certifi 不信任其根证书），容器内报 `Connection refused`（`127.0.0.1` 指向容器自身）。已通过 `network.ca_bundle` 指定「certifi + 代理根证书」合并包、并在 compose 中设置 `dns` 解决；`certs/` 与机器绑定，已 gitignore，新机器需按 README 重新导出。
+8. **飞书机器人关键词校验会让空日报推送失败**：机器人开启「自定义关键词」后，消息正文必须包含该词，否则返回 `19024 Key Words Not Found`。实测 11-16 空日报即因此推送失败（邮件正常）。已加 `lark.bot_keyword` 配置自动补词，并将该错误码翻译为可操作提示；机器人未设关键词时留空即可。
 
 ---
 
@@ -213,6 +214,8 @@ uv run pytest -q                     # 运行测试（89 项）
 | `DECISIONS.md` 新增 ADR-025（记录 CA 信任做成配置项的取舍） | ADR 总数 24 → 25 |
 | `CommitRecord` 新增 `author_email`；成员支持 `git_emails` / `aliases`；`_matches` 支持多候选值 | 归属不再依赖单一姓名；补 4 个单测，用例数 85 → 89 |
 | `DECISIONS.md` 新增 ADR-026（记录多键归属的取舍） | ADR 总数 25 → 26 |
+| 新增 `scripts/register-scheduled-task.ps1` 与 `run-scheduled.ps1`，注册 Windows 计划任务 `SmartDailyReport` | 首次真正落地定时触发（此前无任何触发器）；`DECISIONS.md` 新增 ADR-027，ADR 总数 26 → 27 |
+| `notifier/lark_bot.py` 支持 `lark.bot_keyword`，并将 `19024` 翻译为可操作提示 | 修复空日报被飞书关键词校验拒绝的问题；补 3 个单测，用例数 89 → 92 |
 
 ---
 

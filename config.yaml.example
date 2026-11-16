@@ -55,6 +55,10 @@ lark:
   tasklist_id: "example-tasklist-guid"
   chat_id: "oc_example_chat_id"
   webhook_url_env: "LARK_WEBHOOK_URL"
+  # Some bots enforce a "custom keyword" security setting: the message body must
+  # contain that word or Feishu answers 19024. Put the word here and it is
+  # appended to the card automatically. Leave empty when the bot has no keyword.
+  bot_keyword: ""
   keywords:
     - "项目"
     - "需求"

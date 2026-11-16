@@ -391,6 +391,7 @@ def _lark_bot_target(config: AppConfig) -> dict[str, Any] | None:
     return {
         "webhook_url": webhook_url,
         "retry_interval": float(section.get("retry_interval", 5)),
+        "bot_keyword": str(section.get("bot_keyword") or "").strip(),
         "verify": ca_bundle(config),
     }
 
