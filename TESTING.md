@@ -4,12 +4,12 @@
 | --- | --- |
 | 测试框架 | pytest 8.x |
 | 测试文件 | 10 个（`tests/`） |
-| 测试函数 | 71 个 |
-| 实际用例 | **74 个**（3 个参数化） |
+| 测试函数 | 85 个 |
+| 实际用例 | **92 个**（5 个函数使用参数化） |
 | 最近执行结果 | **92 passed** |
 | 执行耗时 | 约 0.4s（全部使用 Mock，不访问网络） |
 
-配套文档：[ACCEPTANCE.md](./ACCEPTANCE.md)（验收结果报告）、[task.md](./task.md)（任务清单）。
+配套文档：[ACCEPTANCE.md](./ACCEPTANCE.md)（验收结果报告）、[INTERFACES.md](./INTERFACES.md)（接口契约，测试断言的依据）、[task.md](./task.md)（任务清单）。
 
 ---
 

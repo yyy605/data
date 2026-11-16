@@ -216,6 +216,8 @@ uv run pytest -q                     # 运行测试（92 项）
 | `DECISIONS.md` 新增 ADR-026（记录多键归属的取舍） | ADR 总数 25 → 26 |
 | 新增 `scripts/register-scheduled-task.ps1` 与 `run-scheduled.ps1`，注册 Windows 计划任务 `SmartDailyReport` | 首次真正落地定时触发（此前无任何触发器）；`DECISIONS.md` 新增 ADR-027，ADR 总数 26 → 27 |
 | `notifier/lark_bot.py` 支持 `lark.bot_keyword`，并将 `19024` 翻译为可操作提示 | 修复空日报被飞书关键词校验拒绝的问题；补 3 个单测，用例数 89 → 92 |
+| `DECISIONS.md` 新增 ADR-028（记录机器人关键词做成配置项的取舍） | ADR 总数 27 → 28 |
+| 新增 `INTERFACES.md` | 首次把模块签名、`params` 键、配置项、退出码、错误码语义固化为契约文档；不改代码，仅补文档 |
 
 ---
 
